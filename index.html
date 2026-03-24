@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arkanoid Clone - Arcade Edition</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* Contenedor principal con bordes metálicos */
+        #arcade-cabinet {
+            position: relative;
+            width: 500px;
+            background: linear-gradient(to right, #444 0%, #aaa 10%, #666 20%, #222 80%, #aaa 90%, #444 100%);
+            padding: 20px 15px;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.2);
+        }
+
+        /* Pantalla superior (HUD) */
+        #hud {
+            display: flex;
+            justify-content: space-between;
+            padding: 0 20px 10px 20px;
+            color: #ff0000;
+            font-size: 22px;
+            font-weight: bold;
+            text-shadow: 2px 2px 0 #000;
+        }
+        #hud span { color: #fff; }
+
+        /* Lienzo del juego con fondo texturizado azul */
+        #gameCanvas {
+            display: block;
+            margin: 0 auto;
+            background-color: #000088;
+            /* Patrón de rombos estilo arcade */
+            background-image: 
+                linear-gradient(45deg, #0000AA 25%, transparent 25%, transparent 75%, #0000AA 75%, #0000AA),
+                linear-gradient(45deg, #0000AA 25%, transparent 25%, transparent 75%, #0000AA 75%, #0000AA);
+            background-size: 40px 40px;
+            background-position: 0 0, 20px 20px;
+            border-top: 8px solid #ccc;
+            border-bottom: 2px solid #222;
+            box-shadow: inset 0 0 15px rgba(0,0,0,0.8);
+        }
+
+        /* Mensajes superpuestos */
+        #overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px #000;
+        }
+        h1 { font-size: 36px; margin: 0; color: #fff; }
+        p { font-size: 16px; color: #ccc; }
+    </style>
+</head>
+<body>
+
+
+    <div id="arcade-cabinet">
+	
+		<div id="settings" style="margin-bottom: 15px; text-align: center;">
+			<label for="speed-select" style="margin-right: 10px; font-weight: bold;">NIVEL DE VELOCIDAD:</label>
+			<select id="speed-select" style="padding: 5px; background: #222; color: #fff; border: 1px solid #aaa; font-family: 'Courier New', Courier, monospace;">
+				<option value="slow">1 - Lento</option>
+				<option value="normal" selected>2 - Normal</option>
+				<option value="fast">3 - Rápido</option>
+			</select>
+		</div>
+	
+        <div id="hud">
+            <div>1 UP<br><span id="score">0</span></div>
+            <div>HIGH SCORE<br><span id="highscore">50000</span></div>
+        </div>
+        <canvas id="gameCanvas" width="460" height="600"></canvas>
+        <div id="overlay">
+            <h1 id="msg-title">ARKANOID</h1>
+            <p id="msg-sub">Pulsa Flechas o Joystick para empezar</p>
+        </div>
+    </div>
+
+    <script>
+		// Nuevas variables base de velocidad
+        let baseBallSpeed = 5;
+        let basePaddleSpeed = 8;
+        
+        const speedSelect = document.getElementById('speed-select');	
+		
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const msgTitle = document.getElementById('msg-title');
+        const msgSub = document.getElementById('msg-sub');
+
+        let score = 0;
+        let gameState = 'START'; // START, PLAYING, PAUSED, GAMEOVER
+
+        const keys = { ArrowLeft: false, ArrowRight: false };
+
+        const paddle = {
+            width: 80,
+            height: 15,
+            x: canvas.width / 2 - 40,
+            y: canvas.height - 40,
+            speed: 8,
+            dx: 0
+        };
+
+        const ball = {
+            x: canvas.width / 2,
+            y: canvas.height - 60,
+            radius: 6,
+            speed: 5,
+            dx: 5,
+            dy: -5
+        };
+
+        const brickColors = ['#aaaaaa', '#ff0000', '#ffff00', '#0088ff', '#ff00ff', '#00ff00'];
+        const brickRowCount = 6;
+        const brickColumnCount = 11;
+        const brickWidth = 38;
+        const brickHeight = 18;
+        const brickPadding = 2;
+        const brickOffsetTop = 60;
+        const brickOffsetLeft = 11;
+        let bricks = [];
+
+        function initBricks() {
+            bricks = [];
+            for (let c = 0; c < brickColumnCount; c++) {
+                bricks[c] = [];
+                for (let r = 0; r < brickRowCount; r++) {
+                    bricks[c][r] = { x: 0, y: 0, status: 1, color: brickColors[r] };
+                }
+            }
+        }
+
+		// --- CONTROL DE VELOCIDAD ---
+        speedSelect.addEventListener('change', (e) => {
+            const mode = e.target.value;
+            
+            if (mode === 'slow') {
+                baseBallSpeed = 2;
+                basePaddleSpeed = 5;
+            } else if (mode === 'normal') {
+                baseBallSpeed = 5;
+                basePaddleSpeed = 8;
+            } else if (mode === 'fast') {
+                baseBallSpeed = 8;
+                basePaddleSpeed = 12;
+            }
+
+            // Actualizar la paleta
+            paddle.speed = basePaddleSpeed;
+
+            // Actualizar la bola (manteniendo la dirección actual con Math.sign)
+            // Si dx es 0, lo dejamos en 0 para evitar bugs
+            ball.dx = ball.dx === 0 ? 0 : Math.sign(ball.dx) * baseBallSpeed;
+            ball.dy = Math.sign(ball.dy) * baseBallSpeed;
+        });	
+
+        // --- CONTROLES DE TECLADO ---
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = true;
+            if (e.code === 'ArrowRight') keys.ArrowRight = true;
+            
+            if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && gameState === 'START') {
+                startGame();
+            }
+
+            const key = e.key.toLowerCase();
+            if (key === 'a' && gameState === 'GAMEOVER') resetGame();
+            if (key === 'b' && gameState === 'PLAYING') {
+                gameState = 'PAUSED';
+                updateOverlay("PAUSA", "Pulsa 'C' para continuar");
+            }
+            if (key === 'c' && gameState === 'PAUSED') {
+                gameState = 'PLAYING';
+                hideOverlay();
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = false;
+            if (e.code === 'ArrowRight') keys.ArrowRight = false;
+        });
+
+
+        // --- CONTROLES DE JOYSTICK ---
+        
+        // Variables para recordar el estado del botón en el fotograma anterior
+        // Esto evita que la pausa se active y desactive a la velocidad de la luz
+        let prevBtnA = false;
+        let prevBtnB = false;
+        let prevBtnC = false;
+
+        function pollGamepadButtons() {
+            const gamepads = navigator.getGamepads();
+            if (!gamepads || !gamepads[0]) return;
+            const gp = gamepads[0];
+
+            // Mapeo de botones (Cambia los índices [0], [1], [2] si tu arcade stick usa otros)
+            const btnA = gp.buttons[0] ? gp.buttons[0].pressed : false; // Botón A
+            const btnB = gp.buttons[1] ? gp.buttons[1].pressed : false; // Botón B
+            const btnC = gp.buttons[2] ? gp.buttons[2].pressed : false; // Botón C
+
+            // Iniciar juego con cualquier botón si estamos en START
+            if ((btnA || btnB || btnC) && gameState === 'START') {
+                startGame();
+            }
+
+            // Lógica Botón A: Reanudar al perder
+            if (btnA && !prevBtnA && gameState === 'GAMEOVER') {
+                resetGame();
+            }
+
+            // Lógica Botón B: Pausar
+            if (btnB && !prevBtnB && gameState === 'PLAYING') {
+                gameState = 'PAUSED';
+                updateOverlay("PAUSA", "Botón C para continuar");
+            }
+
+            // Lógica Botón C: Quitar pausa
+            if (btnC && !prevBtnC && gameState === 'PAUSED') {
+                gameState = 'PLAYING';
+                hideOverlay();
+            }
+
+            // Guardar el estado actual para compararlo en el próximo fotograma
+            prevBtnA = btnA;
+            prevBtnB = btnB;
+            prevBtnC = btnC;
+        }
+
+        function getGamepadMovement() {
+            const gamepads = navigator.getGamepads();
+            if (!gamepads || !gamepads[0]) return 0;
+            const gp = gamepads[0];
+            
+            let move = 0;
+            
+            // Joystick analógico
+            if (gp.axes[0] < -0.15) move = gp.axes[0]; 
+            else if (gp.axes[0] > 0.15) move = gp.axes[0]; 
+            
+            // D-Pad
+            if (gp.buttons[14] && gp.buttons[14].pressed) move = -1;
+            if (gp.buttons[15] && gp.buttons[15].pressed) move = 1;  
+            
+            if (move !== 0 && gameState === 'START') {
+                startGame();
+            }
+            
+            return move;
+        }
+
+        // --- LÓGICA DEL JUEGO ---
+
+        function startGame() {
+            gameState = 'PLAYING';
+            hideOverlay();
+        }
+
+		function resetGame() {
+            score = 0;
+            scoreEl.innerText = score;
+            paddle.x = canvas.width / 2 - paddle.width / 2;
+            ball.x = canvas.width / 2;
+            ball.y = canvas.height - 60;
+            
+            // Usamos la velocidad base en lugar del número 5 fijo
+            ball.dx = baseBallSpeed * (Math.random() > 0.5 ? 1 : -1);
+            ball.dy = -baseBallSpeed; 
+            
+            initBricks();
+            startGame();
+        }
+		
+        function updateOverlay(title, sub) {
+            msgTitle.innerText = title;
+            msgSub.innerText = sub;
+            msgTitle.style.display = 'block';
+            msgSub.style.display = 'block';
+        }
+
+        function hideOverlay() {
+            msgTitle.style.display = 'none';
+            msgSub.style.display = 'none';
+        }
+
+        function collisionDetection() {
+            for (let c = 0; c < brickColumnCount; c++) {
+                for (let r = 0; r < brickRowCount; r++) {
+                    const b = bricks[c][r];
+                    if (b.status === 1) {
+                        if (ball.x > b.x && ball.x < b.x + brickWidth && ball.y > b.y && ball.y < b.y + brickHeight) {
+                            ball.dy = -ball.dy;
+                            b.status = 0;
+                            score += 100 * (brickRowCount - r);
+                            scoreEl.innerText = score;
+                            
+                            let won = true;
+                            for(let i=0; i<brickColumnCount; i++) {
+                                for(let j=0; j<brickRowCount; j++) {
+                                    if(bricks[i][j].status === 1) won = false;
+                                }
+                            }
+                            if(won) {
+                                ball.x = canvas.width / 2;
+                                ball.y = canvas.height - 60;
+                                ball.dy = -5;
+                                paddle.x = canvas.width / 2 - paddle.width / 2;
+                                initBricks();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            let joystickMove = getGamepadMovement();
+            
+            if (keys.ArrowLeft) {
+                paddle.dx = -paddle.speed;
+            } else if (keys.ArrowRight) {
+                paddle.dx = paddle.speed;
+            } else if (joystickMove !== 0) {
+                paddle.dx = paddle.speed * joystickMove;
+            } else {
+                paddle.dx = 0;
+            }
+
+            paddle.x += paddle.dx;
+
+            if (paddle.x < 0) paddle.x = 0;
+            if (paddle.x + paddle.width > canvas.width) paddle.x = canvas.width - paddle.width;
+
+            ball.x += ball.dx;
+            ball.y += ball.dy;
+
+            if (ball.x + ball.dx > canvas.width - ball.radius || ball.x + ball.dx < ball.radius) {
+                ball.dx = -ball.dx;
+            }
+            if (ball.y + ball.dy < ball.radius) {
+                ball.dy = -ball.dy;
+            } else if (ball.y + ball.dy > canvas.height - ball.radius) {
+                gameState = 'GAMEOVER';
+                updateOverlay("GAME OVER", "Botón 'A' para reanudar");
+            }
+
+            if (ball.y + ball.dy > paddle.y - ball.radius && 
+                ball.x > paddle.x && ball.x < paddle.x + paddle.width) {
+                
+                ball.dy = -ball.dy;
+                let hitPoint = ball.x - (paddle.x + paddle.width / 2);
+                ball.dx = hitPoint * 0.2; 
+            }
+
+            collisionDetection();
+        }
+
+        // --- RENDERIZADO VISUAL ---
+
+        function drawBall() {
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#00ffff';
+            ctx.fill();
+            ctx.closePath();
+            ctx.shadowBlur = 0; 
+        }
+
+        function drawPaddle() {
+            const gradient = ctx.createLinearGradient(0, paddle.y, 0, paddle.y + paddle.height);
+            gradient.addColorStop(0, '#ccc');
+            gradient.addColorStop(0.5, '#fff');
+            gradient.addColorStop(1, '#999');
+
+            ctx.beginPath();
+            ctx.roundRect(paddle.x, paddle.y, paddle.width, paddle.height, 5);
+            ctx.fillStyle = gradient;
+            ctx.fill();
+            
+            ctx.fillStyle = '#ff0000';
+            ctx.beginPath();
+            ctx.roundRect(paddle.x, paddle.y, 10, paddle.height, {tl: 5, bl: 5, tr: 0, br: 0});
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(paddle.x + paddle.width - 10, paddle.y, 10, paddle.height, {tl: 0, bl: 0, tr: 5, br: 5});
+            ctx.fill();
+            ctx.closePath();
+        }
+
+        function drawBricks() {
+            for (let c = 0; c < brickColumnCount; c++) {
+                for (let r = 0; r < brickRowCount; r++) {
+                    if (bricks[c][r].status === 1) {
+                        const brickX = (c * (brickWidth + brickPadding)) + brickOffsetLeft;
+                        const brickY = (r * (brickHeight + brickPadding)) + brickOffsetTop;
+                        bricks[c][r].x = brickX;
+                        bricks[c][r].y = brickY;
+                        
+                        ctx.beginPath();
+                        ctx.rect(brickX, brickY, brickWidth, brickHeight);
+                        ctx.fillStyle = bricks[c][r].color;
+                        ctx.fill();
+                        
+                        ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                        ctx.fillRect(brickX, brickY, brickWidth, 4);
+                        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+                        ctx.fillRect(brickX, brickY + brickHeight - 4, brickWidth, 4);
+                        
+                        ctx.strokeStyle = '#222';
+                        ctx.strokeRect(brickX, brickY, brickWidth, brickHeight);
+                        ctx.closePath();
+                    }
+                }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawBricks();
+            drawPaddle();
+            drawBall();
+        }
+
+        // Bucle principal del juego
+        function loop() {
+            pollGamepadButtons(); // Leemos los botones A, B, C independientemente de si el juego está pausado
+            update();             // Lógica de movimiento y colisiones (solo se ejecuta si el estado es PLAYING)
+            draw();               // Dibujar en pantalla
+            requestAnimationFrame(loop);
+        }
+
+        // Inicialización
+        initBricks();
+        loop();
+
+    </script>
+</body>
+</html>
